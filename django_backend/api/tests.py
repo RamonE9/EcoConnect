@@ -1238,3 +1238,92 @@ class StatisticsReportTests(BaseAPITest):
 
     def test_residents_cannot_download(self):
         self.assertEqual(self.as_user(self.resident).get('/api/reports/statistics').status_code, 403)
+
+
+class PeriodReportTests(BaseAPITest):
+
+    def setUp(self):
+        super().setUp()
+        from .models import PointAward, TransferRequest
+        home = brgy('Santa Monica')
+        today = timezone.localdate()
+        self.week_start = str(today - timedelta(days=6))
+        self.today = str(today)
+        self.rice = Incentive.objects.create(barangay=home, name='Rice 5kg', points_cost=30, stock=8)
+        self.soap = Incentive.objects.create(barangay=home, name='Soap', points_cost=10, stock=0)
+        Redemption.objects.create(user=self.resident, reward=self.rice, item_name='Rice 5kg', quantity=2,
+                                  points_spent=60, status='Claimed', claimed_at=timezone.now(), claimed_by=self.admin)
+        Redemption.objects.create(user=self.other_resident, reward=self.rice, item_name='Rice 5kg', quantity=1,
+                                  points_spent=30)
+        recent = Event.objects.create(category=general(), title='Beach drive', description='x', location='9.74,118.73',
+                                      date=today, time='07:00', organizer=self.admin, barangay=home, points_reward=25)
+        old = Event.objects.create(category=general(), title='Old drive', description='x', location='9.74,118.73',
+                                   date=today - timedelta(days=60), time='07:00', organizer=self.admin, barangay=home,
+                                   points_reward=50)
+        Participation.objects.create(user=self.other_resident, event=recent, status='attended', attended_at=timezone.now())
+        Participation.objects.create(user=self.resident, event=old, status='attended',
+                                     attended_at=timezone.now() - timedelta(days=60))
+        PointAward.objects.create(user=self.resident, awarded_by=self.admin, points=5)
+        mover = User.objects.create_user(username='pedro', password=STRONG_PASSWORD, phone_number='+639170000009',
+                                         role='resident', barangay=brgy('San Jose'), is_verified=True)
+        TransferRequest.objects.create(user=mover, source_barangay=brgy('San Jose'), target_barangay=home,
+                                       status='Approved', decided_by=self.admin, decided_at=timezone.now())
+
+    def book(self, endpoint, query=''):
+        import openpyxl
+        response = self.as_user(self.admin).get(f'/api/reports/{endpoint}{query}')
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertIn('attachment', response['Content-Disposition'])
+        return openpyxl.load_workbook(BytesIO(response.content))
+
+    def rows(self, sheet):
+        values = list(sheet.iter_rows(values_only=True))
+        return [dict(zip(values[0], row)) for row in values[1:]]
+
+    def weekly(self):
+        return f'?start={self.week_start}&end={self.today}'
+
+    def test_inventory_quantities_and_search(self):
+        items = {r['Reward']: r for r in self.rows(self.book('inventory', self.weekly())['Inventory'])}
+        self.assertEqual(items['Rice 5kg']['Quantity released'], 2)
+        self.assertEqual(items['Rice 5kg']['Quantity reserved (waiting)'], 1)
+        self.assertEqual(items['Soap']['Stock status'], 'Out of stock')
+        searched = self.rows(self.book('inventory', '?q=soap')['Inventory'])
+        self.assertEqual([r['Reward'] for r in searched], ['Soap'])
+
+    def test_activity_report_filters_by_period_search_and_sort(self):
+        weekly = self.rows(self.book('activity', self.weekly())['Activity log'])
+        self.assertEqual([r['Event'] for r in weekly], ['Beach drive'])
+        sorted_rows = self.rows(self.book('activity', '?sort=name_desc')['Activity log'])
+        self.assertEqual([r['Username'] for r in sorted_rows], ['maria', 'juan'])
+        searched = self.rows(self.book('activity', '?q=juan')['Activity log'])
+        self.assertEqual([r['Username'] for r in searched], ['juan'])
+
+    def test_leaderboard_ranks_by_points_earned_in_period(self):
+        ranked = self.rows(self.book('leaderboard', self.weekly())['Leaderboard'])
+        self.assertEqual((ranked[0]['Username'], ranked[0]['Points earned in period']), ('maria', 25))
+        self.assertEqual((ranked[1]['Username'], ranked[1]['Points earned in period']), ('juan', 5))
+
+    def test_claims_report_has_per_reward_totals(self):
+        book = self.book('claims', self.weekly())
+        self.assertEqual(len(self.rows(book['Reward claims'])), 2)
+        per_reward = self.rows(book['Per reward'])[0]
+        self.assertEqual((per_reward['Reward'], per_reward['Quantity'], per_reward['Released']), ('Rice 5kg', 3, 2))
+
+    def test_transfer_report_logs_decision_time(self):
+        rows = self.rows(self.book('transfers', self.weekly())['Transfer history'])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]['Status'], rows[0]['Direction']), ('Approved', 'Into this barangay'))
+        self.assertTrue(rows[0]['Decided on'])
+        self.assertEqual(self.rows(self.book('transfers', '?q=nobody')['Transfer history']), [])
+
+    def test_statistics_catalog_lists_item_quantities(self):
+        catalog = {r['Reward']: r for r in self.rows(self.book('statistics')['Rewards catalog'])}
+        self.assertEqual(catalog['Rice 5kg']['Quantity in stock'], 8)
+        self.assertEqual(catalog['Rice 5kg']['Quantity released in period'], 2)
+
+    def test_bad_dates_and_residents_rejected(self):
+        client = self.as_user(self.admin)
+        self.assertEqual(client.get('/api/reports/leaderboard?start=2026-05-01&end=2026-01-01').status_code, 400)
+        for endpoint in ('inventory', 'activity', 'leaderboard', 'claims', 'transfers'):
+            self.assertEqual(self.as_user(self.resident).get(f'/api/reports/{endpoint}').status_code, 403, endpoint)

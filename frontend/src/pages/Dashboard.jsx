@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Calendar, Award, Shield, Eye, Users, ShoppingBag, ArrowRightLeft, Sparkles, CheckCircle2, Star, XCircle, LogOut, Minus, Plus, Ticket, Trophy, Flag, QrCode } from 'lucide-react';
+import { User, Calendar, Award, Shield, Eye, Users, ShoppingBag, ArrowRightLeft, Sparkles, CheckCircle2, Star, XCircle, LogOut, Minus, Plus, Ticket, Trophy, Flag, QrCode, Search } from 'lucide-react';
 import { URBAN_BARANGAYS, RURAL_BARANGAYS } from '../data/barangays';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -801,6 +801,8 @@ function RedeemModal({ catalog, points, reserved = 0, onClose, onRedeem, loading
     const statusBadge = { Claimed: 'eco-badge-green', Rejected: 'eco-badge-red', Pending: 'eco-badge-amber' };
     const statusLabel = { Claimed: 'Received', Pending: 'Reserved' };
     const [picking, setPicking] = useState(null);
+    const [search, setSearch] = useState('');
+    const matches = catalog.filter((item) => (item.name || '').toLowerCase().includes(search.trim().toLowerCase()));
     return (
         <>
         <Modal title="Rewards" subtitle={reserved > 0
@@ -808,11 +810,20 @@ function RedeemModal({ catalog, points, reserved = 0, onClose, onRedeem, loading
             : `You have ${points} Eco-Points to spend.`} onClose={onClose} size="xl">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                 <div className="md:col-span-2">
+                    {catalog.length > 0 && (
+                        <div className="relative mb-3">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <input type="search" className="eco-input h-10 pl-9" aria-label="Search rewards" placeholder="Search rewards"
+                                value={search} onChange={(e) => setSearch(e.target.value)} />
+                        </div>
+                    )}
                     {catalog.length === 0 ? (
                         <EmptyState icon={<ShoppingBag className="h-5 w-5" />} title="No rewards yet" text="Your barangay hasn’t listed any rewards. Check back soon." />
+                    ) : matches.length === 0 ? (
+                        <EmptyState icon={<Search className="h-5 w-5" />} title="No rewards match your search" />
                     ) : (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            {catalog.map((item) => {
+                            {matches.map((item) => {
                                 const cost = item.points_cost ?? item.points;
                                 const outOfStock = item.stock !== undefined && item.stock <= 0;
                                 const short = points < cost;

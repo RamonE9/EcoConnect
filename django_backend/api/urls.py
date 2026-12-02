@@ -17,7 +17,10 @@ from .views_extras import (
     handle_transfer_decision, direct_transfer,
     handle_incentives, incentive_detail
 )
-from .views_reports import statistics_report, event_report
+from .views_reports import (
+    statistics_report, event_report, inventory_report, activity_report,
+    leaderboard_report, claims_report, transfers_report
+)
 from .views_ai import eco_assistant_chat, smart_scheduling_advice, personalized_eco_tips, smart_reminders
 
 urlpatterns = [
@@ -78,4 +81,9 @@ urlpatterns = [
 
     path('reports/statistics', statistics_report, name='statistics_report'),
     path('reports/events', event_report, name='event_report'),
+    path('reports/inventory', inventory_report, name='inventory_report'),
+    path('reports/activity', activity_report, name='activity_report'),
+    path('reports/leaderboard', leaderboard_report, name='leaderboard_report'),
+    path('reports/claims', claims_report, name='claims_report'),
+    path('reports/transfers', transfers_report, name='transfers_report'),
 ]

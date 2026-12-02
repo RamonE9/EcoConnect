@@ -12,11 +12,12 @@ const isoDay = (date) => {
 function presetRange(key) {
     const today = new Date();
     if (key === 'month') return [isoDay(new Date(today.getFullYear(), today.getMonth(), 1)), isoDay(today)];
+    if (key === '7days') return [isoDay(new Date(today.getTime() - 6 * 86400000)), isoDay(today)];
     if (key === '30days') return [isoDay(new Date(today.getTime() - 29 * 86400000)), isoDay(today)];
     return [isoDay(new Date(today.getFullYear(), 0, 1)), isoDay(today)];
 }
 
-const PRESETS = [['month', 'This month'], ['30days', 'Last 30 days'], ['year', 'This year']];
+const PRESETS = [['7days', 'Last 7 days'], ['month', 'This month'], ['30days', 'Last 30 days'], ['year', 'This year']];
 
 export default function ReportModal({ barangay, onClose }) {
     const [mode, setMode] = useState('overall');

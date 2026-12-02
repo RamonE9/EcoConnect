@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { History, Search, X } from 'lucide-react';
 import { EmptyState, Spinner } from './ui';
 import { buildQuery } from '../lib/download';
+import PeriodReportButtons from './PeriodReportButtons';
 
 const TABS = [
     ['Pending', 'Reserved'],
@@ -84,6 +85,10 @@ export default function RewardClaimsPanel({ refreshKey, busyId, onDecision }) {
                     <span className="shrink-0">to</span>
                     <input type="date" className="eco-input h-10" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
                 </label>
+            </div>
+            <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="eco-meta">Reports use the status tab and search above, for the last 7 or 30 days.</p>
+                <PeriodReportButtons endpoint="claims" params={{ status, q: query }} label="reward claims report" />
             </div>
             {filtering && (
                 <button type="button" onClick={() => { setText(''); setStart(''); setEnd(''); }} className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900">

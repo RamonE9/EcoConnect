@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit2, Trash2, Calendar, Search, Plus, Users, Activity, ClipboardList, Database, FileCheck, History, FileSpreadsheet, ArrowRightLeft, Settings, Award, Sparkles, Star, Package, Trophy, Flag, RotateCcw, BarChart3, QrCode } from 'lucide-react';
+import { Edit2, Trash2, Calendar, Search, Plus, Users, Activity, ClipboardList, Database, FileCheck, History, FileSpreadsheet, ArrowRightLeft, Settings, Award, Sparkles, Star, Package, Trophy, Flag, RotateCcw, BarChart3, QrCode, ArrowUpDown } from 'lucide-react';
 import { URBAN_BARANGAYS, RURAL_BARANGAYS } from '../data/barangays';
 import ChatWidget from '../components/ChatWidget';
 import EventForm from '../components/EventForm';
@@ -13,6 +13,7 @@ import LeaderboardList from '../components/LeaderboardList';
 import ReportModal from '../components/ReportModal';
 import ScanRewardModal from '../components/ScanRewardModal';
 import RewardClaimsPanel from '../components/RewardClaimsPanel';
+import PeriodReportButtons from '../components/PeriodReportButtons';
 import EventReportsModal from '../components/EventReportsModal';
 import IdImage from '../components/IdImage';
 import { mediaUrl } from '../lib/media';
@@ -76,6 +77,11 @@ export default function AdminDashboard() {
     const [showAwardPointsModal, setShowAwardPointsModal] = useState(false);
     const [awardTarget, setAwardTarget] = useState(null);
     const [awardPointsForm, setAwardPointsForm] = useState({ points: '', reason: '' });
+
+    const [inventorySearch, setInventorySearch] = useState('');
+    const [logSearch, setLogSearch] = useState('');
+    const [logSort, setLogSort] = useState('newest');
+    const [transferSearch, setTransferSearch] = useState('');
 
     const filteredEvents = events.filter(event => {
         const matchesSearch = event.title.toLowerCase().includes(searchTerm.toLowerCase());
@@ -456,6 +462,22 @@ export default function AdminDashboard() {
         .filter((u) => `${displayName(u)} ${u.username}`.toLowerCase().includes(residentSearch.trim().toLowerCase()))
         .filter((u) => verifyFilter === 'all' || (verifyFilter === 'pending' ? !u.is_verified : u.is_verified))
         .sort((a, b) => Number(a.is_verified) - Number(b.is_verified) || displayName(a).localeCompare(displayName(b)));
+    const inventoryMatches = incentives.filter((item) => item.name.toLowerCase().includes(inventorySearch.trim().toLowerCase()));
+    const logText = logSearch.trim().toLowerCase();
+    const eventWhen = (l) => `${l.event?.date || ''} ${l.event?.time || ''}`;
+    const logKey = {
+        newest: eventWhen, oldest: eventWhen,
+        name_asc: (l) => displayName(l.user).toLowerCase(), name_desc: (l) => displayName(l.user).toLowerCase(),
+        event: (l) => (l.event?.title || '').toLowerCase(), status: (l) => l.status || '',
+    }[logSort];
+    const logMatches = globalLogs
+        .filter((l) => !logText || `${displayName(l.user)} ${l.user?.username || ''} ${l.event?.title || ''}`.toLowerCase().includes(logText))
+        .sort((a, b) => (['newest', 'name_desc'].includes(logSort) ? -1 : 1) * logKey(a).localeCompare(logKey(b)));
+    const transferText = transferSearch.trim().toLowerCase();
+    const transferMatches = incomingTransfers.filter((r) => !transferText
+        || [r.full_name, r.username, r.source_barangay, r.target_barangay, r.status, r.reason].some((v) => (v || '').toLowerCase().includes(transferText)));
+    const dateTime = (value) => (value ? new Date(value).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+
     const openResidents = () => { closeAllModals(); setShowUsersModal(true); };
     const openAward = (user) => { setAwardTarget(user); setAwardPointsForm({ points: '', reason: '' }); setShowAwardPointsModal(true); };
     const openTransfer = (user) => { setSelectedUser(user); setTransferBarangay(user.barangay); setShowTransferModal(true); };
@@ -650,21 +672,47 @@ export default function AdminDashboard() {
 
             {showLeaderboardModal && (
                 <Modal title="Leaderboard" subtitle="Top contributors among residents." onClose={() => setShowLeaderboardModal(false)}>
+                    <div className="mb-4 flex flex-col gap-2 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-sm text-slate-600">The Excel report ranks residents by points earned in the period.</p>
+                        <PeriodReportButtons endpoint="leaderboard" label="leaderboard report" />
+                    </div>
                     <LeaderboardList currentUser={adminUser} />
                 </Modal>
             )}
 
             {showLogsModal && (
                 <Modal title="Activity log" subtitle="Who joined and attended your events." onClose={() => setShowLogsModal(false)} size="lg">
-                    {globalLogs.length === 0 ? <EmptyState icon={<ClipboardList className="h-5 w-5" />} title="No activity yet" /> : (
+                    <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+                        <div className="relative flex-1">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <input type="search" className="eco-input h-10 pl-9" aria-label="Search activity by resident or event"
+                                placeholder="Search resident or event" value={logSearch} onChange={(e) => setLogSearch(e.target.value)} />
+                        </div>
+                        <label className="flex items-center gap-2 text-sm text-slate-500">
+                            <ArrowUpDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span className="sr-only">Sort activity</span>
+                            <select className="eco-input h-10 w-auto" value={logSort} onChange={(e) => setLogSort(e.target.value)}>
+                                <option value="newest">Event date (newest)</option>
+                                <option value="oldest">Event date (oldest)</option>
+                                <option value="name_asc">Resident (A–Z)</option>
+                                <option value="name_desc">Resident (Z–A)</option>
+                                <option value="event">Event (A–Z)</option>
+                                <option value="status">Status</option>
+                            </select>
+                        </label>
+                        <PeriodReportButtons endpoint="activity" params={{ q: logSearch, sort: logSort }} label="activity report" />
+                    </div>
+                    {globalLogs.length === 0 ? <EmptyState icon={<ClipboardList className="h-5 w-5" />} title="No activity yet" />
+                        : logMatches.length === 0 ? <EmptyState icon={<Search className="h-5 w-5" />} title="No activity matches your search" /> : (
                         <div className="-mx-5 overflow-x-auto sm:-mx-6">
-                            <table className="eco-table min-w-[520px]">
-                                <thead><tr><th>Resident</th><th>Event</th><th>Status</th></tr></thead>
+                            <table className="eco-table min-w-[600px]">
+                                <thead><tr><th>Resident</th><th>Event</th><th>Event date</th><th>Status</th></tr></thead>
                                 <tbody>
-                                    {globalLogs.map((log) => (
+                                    {logMatches.map((log) => (
                                         <tr key={log.id}>
                                             <td className="font-medium text-slate-900">{displayName(log.user)}</td>
                                             <td>{log.event?.title}</td>
+                                            <td className="whitespace-nowrap">{log.event?.date}</td>
                                             <td><span className={`eco-badge ${log.status === 'attended' ? 'eco-badge-green' : 'eco-badge-amber'}`}>{log.status === 'attended' ? 'Attended' : 'Joined'}</span></td>
                                         </tr>
                                     ))}
@@ -678,9 +726,12 @@ export default function AdminDashboard() {
             {showStatsModal && (
                 <Modal title="Barangay statistics" onClose={() => setShowStatsModal(false)}
                     footer={
-                        <button onClick={() => { setShowStatsModal(false); setShowReportModal(true); }} className="eco-btn eco-btn-green">
-                            <BarChart3 className="h-4 w-4" /> Generate statistics report
-                        </button>
+                        <>
+                            <PeriodReportButtons endpoint="statistics" label="statistics report" />
+                            <button onClick={() => { setShowStatsModal(false); setShowReportModal(true); }} className="eco-btn eco-btn-green">
+                                <BarChart3 className="h-4 w-4" /> Custom report
+                            </button>
+                        </>
                     }>
                     {barangayStats.length === 0 ? <EmptyState icon={<Database className="h-5 w-5" />} title="No data yet" /> : (
                         <div className="space-y-3">
@@ -692,6 +743,18 @@ export default function AdminDashboard() {
                             ))}
                         </div>
                     )}
+                    <h3 className="eco-section-title mb-2 mt-6">Reward items</h3>
+                    {incentives.length === 0 ? <p className="text-sm text-slate-500">No reward items yet.</p> : (
+                        <ul className="eco-card divide-y divide-slate-100">
+                            {incentives.map((item) => (
+                                <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                                    <span className="min-w-0 truncate font-medium text-slate-900">{item.name}</span>
+                                    <span className={`eco-badge shrink-0 ${item.stock === 0 ? 'eco-badge-red' : 'eco-badge-green'}`}>{item.stock} in stock</span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <p className="mt-2 eco-meta">The Excel report lists each item with its quantity in stock, reserved and released.</p>
                 </Modal>
             )}
 
@@ -717,11 +780,21 @@ export default function AdminDashboard() {
                         </form>
 
                         <div className="md:col-span-2">
+                            <div className="mb-3 flex flex-col gap-3 lg:flex-row lg:items-center">
+                                <div className="relative flex-1">
+                                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                                    <input type="search" className="eco-input h-10 pl-9" aria-label="Search rewards" placeholder="Search item"
+                                        value={inventorySearch} onChange={(e) => setInventorySearch(e.target.value)} />
+                                </div>
+                                <PeriodReportButtons endpoint="inventory" params={{ q: inventorySearch }} label="inventory report" />
+                            </div>
                             {incentives.length === 0 ? (
                                 <EmptyState icon={<Package className="h-5 w-5" />} title="No items yet" text="Add your first reward on the left." />
+                            ) : inventoryMatches.length === 0 ? (
+                                <EmptyState icon={<Search className="h-5 w-5" />} title="No items match your search" />
                             ) : (
                                 <ul className="eco-card divide-y divide-slate-100">
-                                    {incentives.map((item) => (
+                                    {inventoryMatches.map((item) => (
                                         <li key={item.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                                             <span className="text-2xl" aria-hidden="true">{item.icon}</span>
                                             <div className="min-w-0 flex-1">
@@ -782,14 +855,29 @@ export default function AdminDashboard() {
 
             {showTransferRequestsModal && (
                 <Modal title="Transfer requests" subtitle={`Residents asking to move into ${adminUser.barangay}.`} onClose={() => setShowTransferRequestsModal(false)} size="lg">
-                    {incomingTransfers.length === 0 ? <EmptyState icon={<ArrowRightLeft className="h-5 w-5" />} title="No transfer requests" /> : (
+                    <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+                        <div className="relative flex-1">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <input type="search" className="eco-input h-10 pl-9" aria-label="Search transfer requests"
+                                placeholder="Search resident, barangay or status" value={transferSearch} onChange={(e) => setTransferSearch(e.target.value)} />
+                        </div>
+                        <PeriodReportButtons endpoint="transfers" params={{ q: transferSearch }} label="transfer report" />
+                    </div>
+                    {incomingTransfers.length === 0 ? <EmptyState icon={<ArrowRightLeft className="h-5 w-5" />} title="No transfer requests" />
+                        : transferMatches.length === 0 ? <EmptyState icon={<Search className="h-5 w-5" />} title="No requests match your search" /> : (
                         <ul className="eco-card divide-y divide-slate-100">
-                            {incomingTransfers.map((req) => (
+                            {transferMatches.map((req) => (
                                 <li key={req.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                                     <div className="min-w-0">
                                         <p className="text-sm font-semibold text-slate-900">{req.full_name || req.username}</p>
-                                        <p className="eco-meta">From {req.source_barangay} · {new Date(req.created_at).toLocaleDateString()}</p>
+                                        <p className="eco-meta">From {req.source_barangay}</p>
                                         {req.reason && <p className="mt-1 text-sm text-slate-600">“{req.reason}”</p>}
+                                        <ol className="mt-1.5 space-y-0.5 text-xs text-slate-500" aria-label="Request history">
+                                            <li><span className="font-medium text-slate-700">Requested</span> · {dateTime(req.created_at)}</li>
+                                            {req.decided_at && (
+                                                <li><span className="font-medium text-slate-700">{req.status}</span> · {dateTime(req.decided_at)}{req.decided_by_name ? ` by ${req.decided_by_name}` : ''}</li>
+                                            )}
+                                        </ol>
                                         {req.status === 'Pending' && req.current_points > 0 && (
                                             <p className="mt-1 text-xs font-medium text-amber-700">Approving resets their {req.current_points} points to 0. Their titles stay.</p>
                                         )}
