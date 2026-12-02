@@ -34,9 +34,10 @@ class ExpenseSerializer(serializers.ModelSerializer):
 
 class TransferRequestSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
+    decided_by_username = serializers.CharField(source='decided_by.username', read_only=True, default=None)
     class Meta:
         model = TransferRequest
-        fields = ['id', 'user', 'username', 'source_barangay', 'target_barangay', 'reason', 'status', 'created_at']
+        fields = ['id', 'user', 'username', 'source_barangay', 'target_barangay', 'reason', 'status', 'created_at', 'decided_at', 'decided_by', 'decided_by_username']
 
 class IncentiveSerializer(serializers.ModelSerializer):
     class Meta:

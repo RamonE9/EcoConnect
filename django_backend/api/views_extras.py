@@ -3,6 +3,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 from .models import User, Redemption, Expense, TransferRequest, Incentive
@@ -25,29 +26,54 @@ def handle_redemptions(request):
         points_spent = data.get('points_spent')
         incentive_id = data.get('incentive_id')  # optional — for stock-tracked items
 
-        if not item_name or points_spent is None:
-            return Response({"message": "Missing item name or points"}, status=status.HTTP_400_BAD_REQUEST)
+        # Points are deducted immediately at redemption time (not when the admin
+        # releases the item). The user row and the incentive row are locked inside
+        # a transaction so double-clicks / parallel requests cannot spend the same
+        # points twice or oversell stock.
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
 
-        if user.points < int(points_spent):
-            return Response({"message": "Insufficient points"}, status=status.HTTP_400_BAD_REQUEST)
+            if incentive_id:
+                incentive = Incentive.objects.select_for_update().filter(
+                    id=incentive_id, barangay=locked_user.barangay, is_active=True
+                ).first()
+                if not incentive:
+                    return Response({"message": "Reward not found"}, status=status.HTTP_404_NOT_FOUND)
+                if incentive.stock <= 0:
+                    return Response({"message": "This item is out of stock"}, status=status.HTTP_400_BAD_REQUEST)
+                # Always trust the server-side price, never the client's
+                item_name = incentive.name
+                cost = incentive.points_cost
+            else:
+                if not item_name or points_spent is None:
+                    return Response({"message": "Missing item name or points"}, status=status.HTTP_400_BAD_REQUEST)
+                try:
+                    cost = int(points_spent)
+                except (TypeError, ValueError):
+                    return Response({"message": "Invalid points value"}, status=status.HTTP_400_BAD_REQUEST)
+                if cost <= 0:
+                    return Response({"message": "Invalid points value"}, status=status.HTTP_400_BAD_REQUEST)
+                incentive = None
 
-        # If linked to a managed incentive, check and decrement stock
-        if incentive_id:
-            incentive = get_object_or_404(Incentive, id=incentive_id)
-            if incentive.stock <= 0:
-                return Response({"message": "This item is out of stock"}, status=status.HTTP_400_BAD_REQUEST)
-            incentive.stock -= 1
-            incentive.save()
+            if locked_user.points < cost:
+                return Response({"message": "Insufficient points"}, status=status.HTTP_400_BAD_REQUEST)
 
-        user.points -= int(points_spent)
-        user.save()
+            if incentive:
+                incentive.stock -= 1
+                incentive.save(update_fields=['stock'])
 
-        redemption = Redemption.objects.create(
-            user=user,
-            item_name=item_name,
-            points_spent=int(points_spent)
-        )
-        return Response(RedemptionSerializer(redemption).data, status=status.HTTP_201_CREATED)
+            locked_user.points -= cost
+            locked_user.save(update_fields=['points'])
+
+            redemption = Redemption.objects.create(
+                user=locked_user,
+                item_name=item_name,
+                points_spent=cost
+            )
+
+        payload = RedemptionSerializer(redemption).data
+        payload['remaining_points'] = locked_user.points
+        return Response(payload, status=status.HTTP_201_CREATED)
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
@@ -155,12 +181,20 @@ def handle_transfer_decision(request):
     if transfer.target_barangay != user.barangay:
          return Response({"message": "Unauthorized: Not the target barangay admin"}, status=status.HTTP_403_FORBIDDEN)
 
+    if decision not in ('Approved', 'Rejected'):
+        return Response({"message": "Decision must be Approved or Rejected"}, status=status.HTTP_400_BAD_REQUEST)
+
+    if transfer.status != 'Pending':
+        return Response({"message": f"Request already {transfer.status.lower()}"}, status=status.HTTP_400_BAD_REQUEST)
+
     if decision == 'Approved':
         target_user = transfer.user
         target_user.barangay = transfer.target_barangay
         target_user.save()
-    
+
     transfer.status = decision
+    transfer.decided_at = timezone.now()
+    transfer.decided_by = user
     transfer.save()
     return Response(TransferRequestSerializer(transfer).data, status=status.HTTP_200_OK)
 

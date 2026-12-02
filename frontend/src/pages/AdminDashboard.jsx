@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Edit2, Trash2, ArrowLeft, Calendar, MapPin, Search, Plus, TrendingUp, Users, Activity, Loader2, Save, X, LogOut, ClipboardList, Database, FileCheck, Eye, FileText, CreditCard, TrendingDown, History, FileSpreadsheet, RefreshCw, ArrowRightLeft, Settings, Mail, Phone, Lock, Menu, User, Award, Sparkles, Bot, Tag, Star, Package } from 'lucide-react';
+import { Shield, Edit2, Trash2, ArrowLeft, Calendar, MapPin, Search, Plus, TrendingUp, Users, Activity, Loader2, Save, X, LogOut, ClipboardList, Database, FileCheck, Eye, FileText, CreditCard, TrendingDown, History, FileSpreadsheet, RefreshCw, ArrowRightLeft, Settings, Mail, Phone, Lock, Menu, User, Award, Sparkles, Bot, Tag, Star, Package, Trophy, ArrowUpDown } from 'lucide-react';
 import { URBAN_BARANGAYS, RURAL_BARANGAYS } from '../data/barangays';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -172,6 +172,15 @@ export default function AdminDashboard() {
     const [awardTarget, setAwardTarget] = useState(null);
     const [awardPointsForm, setAwardPointsForm] = useState({ points: '', reason: '' });
 
+    // Search / sort / reports
+    const [inventorySearch, setInventorySearch] = useState('');
+    const [logSearch, setLogSearch] = useState('');
+    const [logSort, setLogSort] = useState('date_desc');
+    const [transferSearch, setTransferSearch] = useState('');
+    const [leaderboard, setLeaderboard] = useState([]);
+    const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
+    const [downloadingReport, setDownloadingReport] = useState(null);
+
 
 
     const filteredEvents = events.filter(event => {
@@ -209,6 +218,7 @@ export default function AdminDashboard() {
         setShowTransferRequestsModal(false);
         setShowProfileModal(false);
         setShowAwardPointsModal(false);
+        setShowLeaderboardModal(false);
     };
 
     const navItems = [
@@ -216,11 +226,12 @@ export default function AdminDashboard() {
             title: 'Dashboard', 
             icon: <Activity className="w-5 h-5" />, 
             onClick: () => { closeAllModals(); }, 
-            active: !showLogsModal && !showStatsModal && !showUsersModal && !showIncentiveModal && !showRedemptionModal && !showTransferRequestsModal && !showProfileModal 
+            active: !showLogsModal && !showStatsModal && !showUsersModal && !showIncentiveModal && !showRedemptionModal && !showTransferRequestsModal && !showProfileModal && !showLeaderboardModal 
         },
         { title: 'Activity Logs', icon: <ClipboardList className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowLogsModal(true); }, active: showLogsModal },
         { title: 'Jurisdiction Stats', icon: <Database className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowStatsModal(true); }, active: showStatsModal },
         { title: 'Resident Database', icon: <Users className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowUsersModal(true); }, active: showUsersModal },
+        { title: 'Leaderboard', icon: <Trophy className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowLeaderboardModal(true); }, active: showLeaderboardModal },
         { title: 'Incentive Stocks', icon: <Package className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowIncentiveModal(true); }, active: showIncentiveModal },
         { title: 'Redemptions', icon: <History className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowRedemptionModal(true); }, active: showRedemptionModal },
         { title: 'Transfers', icon: <ArrowRightLeft className="w-5 h-5" />, onClick: () => { closeAllModals(); setShowTransferRequestsModal(true); }, active: showTransferRequestsModal, badge: incomingTransfers.filter(r => r.status === 'Pending').length },
@@ -265,6 +276,7 @@ export default function AdminDashboard() {
 
             const lbRes = await fetch('/api/events/leaderboard', { headers: getHeaders(token) });
             const lbData = await lbRes.json();
+            setLeaderboard(Array.isArray(lbData) ? lbData : []);
             setStats({ totalEvents: data.length, activeParticipants: lbData.length, totalPoints: lbData.reduce((acc, curr) => acc + curr.points, 0) });
 
             const logsRes = await fetch('/api/events/global-logs', { headers: getHeaders(token) });
@@ -450,6 +462,70 @@ export default function AdminDashboard() {
             if (res.ok) fetchData();
         } catch (error) { console.error(error); }
     };
+
+    // Downloads an Excel report from /api/reports/<endpoint>?period=weekly|monthly
+    const handleDownloadReport = async (endpoint, period, extraParams = {}) => {
+        const key = `${endpoint}-${period}`;
+        setDownloadingReport(key);
+        try {
+            const token = localStorage.getItem('token');
+            const params = new URLSearchParams({ period, ...extraParams });
+            const res = await fetch(`/api/reports/${endpoint}?${params.toString()}`, { headers: getHeaders(token) });
+            if (res.status === 401) return handleUnauthorized();
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                alert(err.message || 'Failed to generate report');
+                return;
+            }
+            const disposition = res.headers.get('Content-Disposition') || '';
+            const match = disposition.match(/filename="?([^";]+)"?/);
+            const filename = match ? match[1] : `${endpoint}_${period}_report.xlsx`;
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+        } catch (error) {
+            console.error(error);
+            alert('Failed to generate report');
+        } finally {
+            setDownloadingReport(null);
+        }
+    };
+
+    const renderReportButtons = (endpoint, extraParams) => (
+        <ReportButtons endpoint={endpoint} extraParams={extraParams} onDownload={handleDownloadReport} downloading={downloadingReport} />
+    );
+
+    // Derived lists for search / sort
+    const filteredIncentives = incentives.filter(i => i.name.toLowerCase().includes(inventorySearch.toLowerCase()));
+
+    const LOG_SORTERS = {
+        date_desc: (a, b) => String(b.event?.date || '').localeCompare(String(a.event?.date || '')),
+        date_asc: (a, b) => String(a.event?.date || '').localeCompare(String(b.event?.date || '')),
+        name_asc: (a, b) => String(a.user?.username || '').localeCompare(String(b.user?.username || '')),
+        name_desc: (a, b) => String(b.user?.username || '').localeCompare(String(a.user?.username || '')),
+        status: (a, b) => String(a.status || '').localeCompare(String(b.status || '')),
+        event: (a, b) => String(a.event?.title || '').localeCompare(String(b.event?.title || '')),
+    };
+    const filteredLogs = (Array.isArray(globalLogs) ? globalLogs : [])
+        .filter(log => {
+            const q = logSearch.toLowerCase();
+            return !q || (log.user?.username || '').toLowerCase().includes(q) || (log.event?.title || '').toLowerCase().includes(q);
+        })
+        .sort(LOG_SORTERS[logSort] || LOG_SORTERS.date_desc);
+
+    const filteredTransfers = incomingTransfers.filter(req => {
+        const q = transferSearch.toLowerCase();
+        return !q || [req.username, req.source_barangay, req.target_barangay, req.status, req.reason]
+            .some(v => (v || '').toLowerCase().includes(q));
+    });
+
+    const formatDateTime = (value) => value ? new Date(value).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
     const handleExportResidents = async () => {
         try {
@@ -794,11 +870,45 @@ export default function AdminDashboard() {
 
             {/* Other Modals (Brief Versions) */}
             {showLogsModal && <Modal title="Participation Logs" onClose={() => setShowLogsModal(false)} icon={<ClipboardList className="text-blue-500" />} wide>
-                <div className="p-4 overflow-x-auto"><table className="w-full text-left text-sm opacity-80"><thead className="text-[10px] uppercase font-mono text-slate-500 border-b border-slate-700"><tr><th className="pb-4">Warrior</th><th className="pb-4">Barangay</th><th className="pb-4">Mission</th><th className="pb-4">Status</th></tr></thead><tbody className="divide-y divide-slate-700/50">{globalLogs.map(log => (<tr key={log.id} className="hover:bg-blue-500/5 transition-colors"><td className="py-4 font-bold text-slate-200">{log.user?.username}</td><td className="py-4 text-slate-400">{log.user?.barangay}</td><td className="py-4 text-slate-400">{log.event?.title}</td><td className="py-4"><span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase ${log.status === 'attended' ? 'bg-green-500/20 text-green-500' : 'bg-yellow-500/20 text-yellow-500'}`}>{log.status}</span></td></tr>))}</tbody></table></div>
+                <div className="flex flex-col lg:flex-row gap-3 lg:items-center mb-4">
+                    <SearchBox value={logSearch} onChange={setLogSearch} placeholder="Search resident or mission..." />
+                    <div className="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-2xl px-3 py-2">
+                        <ArrowUpDown className="w-4 h-4 text-slate-500 shrink-0" />
+                        <select value={logSort} onChange={e => setLogSort(e.target.value)} className="bg-slate-900 text-sm text-white font-bold outline-none">
+                            <option value="date_desc">Event date (newest)</option>
+                            <option value="date_asc">Event date (oldest)</option>
+                            <option value="name_asc">Resident (A–Z)</option>
+                            <option value="name_desc">Resident (Z–A)</option>
+                            <option value="event">Mission (A–Z)</option>
+                            <option value="status">Status</option>
+                        </select>
+                    </div>
+                    {renderReportButtons('activity-logs', { search: logSearch, sort: logSort })}
+                </div>
+                <div className="overflow-x-auto"><table className="w-full text-left text-sm opacity-80"><thead className="text-[10px] uppercase font-mono text-slate-500 border-b border-slate-700"><tr><th className="pb-4">Warrior</th><th className="pb-4">Barangay</th><th className="pb-4">Mission</th><th className="pb-4">Event Date</th><th className="pb-4">Status</th></tr></thead><tbody className="divide-y divide-slate-700/50">{filteredLogs.length === 0 ? (<tr><td colSpan="5" className="py-10 text-center text-slate-500 font-bold">No matching activity found.</td></tr>) : filteredLogs.map(log => (<tr key={log.id} className="hover:bg-blue-500/5 transition-colors"><td className="py-4 font-bold text-slate-200">{log.user?.username}</td><td className="py-4 text-slate-400">{log.user?.barangay}</td><td className="py-4 text-slate-400">{log.event?.title}</td><td className="py-4 text-slate-400 font-mono text-xs">{log.event?.date}</td><td className="py-4"><span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase ${log.status === 'attended' ? 'bg-green-500/20 text-green-500' : 'bg-yellow-500/20 text-yellow-500'}`}>{log.status}</span></td></tr>))}</tbody></table></div>
             </Modal>}
 
             {showStatsModal && <Modal title="Jurisdiction Analytics" onClose={() => setShowStatsModal(false)} icon={<Database className="text-purple-500" />}>
-                <div className="space-y-4 p-2">{barangayStats.sort((a,b)=>b.total_points-a.total_points).map(s=>(<div key={s.barangay} className="bg-slate-900 p-5 rounded-3xl border border-slate-700 flex justify-between items-center"><div><p className="font-bold text-white">{s.barangay}</p><p className="text-[10px] text-slate-500 uppercase font-mono">{s.total_users} Warriors</p></div><div className="text-right"><p className="text-2xl font-black text-green-500">{s.total_points.toLocaleString()}</p><p className="text-[9px] text-slate-600 font-bold uppercase tracking-widest">Points</p></div></div>))}</div>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Excel report includes item names &amp; quantities</p>
+                    {renderReportButtons('statistics')}
+                </div>
+                <div className="space-y-4 p-2">{[...(Array.isArray(barangayStats) ? barangayStats : [])].sort((a,b)=>b.total_points-a.total_points).map(s=>(<div key={s.barangay} className="bg-slate-900 p-5 rounded-3xl border border-slate-700 flex justify-between items-center"><div><p className="font-bold text-white">{s.barangay}</p><p className="text-[10px] text-slate-500 uppercase font-mono">{s.total_users} Warriors</p></div><div className="text-right"><p className="text-2xl font-black text-green-500">{s.total_points.toLocaleString()}</p><p className="text-[9px] text-slate-600 font-bold uppercase tracking-widest">Points</p></div></div>))}</div>
+                <div className="mt-6 p-2">
+                    <h3 className="text-xs font-black uppercase text-slate-400 tracking-widest mb-3">Reward Items &amp; Quantity</h3>
+                    {incentives.length === 0 ? (
+                        <p className="text-sm text-slate-500 font-bold">No reward items registered yet.</p>
+                    ) : (
+                        <div className="bg-slate-900 rounded-3xl border border-slate-700 divide-y divide-slate-800">
+                            {incentives.map(item => (
+                                <div key={item.id} className="flex items-center justify-between px-5 py-3">
+                                    <span className="flex items-center gap-3 text-white font-bold"><span className="text-xl">{item.icon}</span>{item.name}</span>
+                                    <span className={`font-black ${item.stock <= 0 ? 'text-red-400' : 'text-emerald-400'}`}>{item.stock} <span className="text-[9px] text-slate-500 uppercase tracking-widest">qty</span></span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
             </Modal>}
 
             {showIncentiveModal && (
@@ -858,13 +968,20 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
-                            <h3 className="text-xs font-black uppercase text-slate-400 tracking-widest mb-4">Current Barangay Stocks</h3>
+                            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-4">
+                                <h3 className="text-xs font-black uppercase text-slate-400 tracking-widest">Current Barangay Stocks</h3>
+                                {renderReportButtons('inventory', { search: inventorySearch })}
+                            </div>
+                            <SearchBox value={inventorySearch} onChange={setInventorySearch} placeholder="Search item..." />
+                            {incentives.length > 0 && filteredIncentives.length === 0 && (
+                                <p className="text-center py-10 text-sm font-bold text-slate-500">No items match "{inventorySearch}".</p>
+                            )}
                             {incentives.length === 0 ? (
                                 <div className="text-center py-16 text-slate-500">
                                     <Package className="w-12 h-12 mx-auto mb-2 opacity-30" />
                                     <p className="text-sm font-bold">No incentive items registered yet.</p>
                                 </div>
-                            ) : incentives.map(item => (
+                            ) : filteredIncentives.map(item => (
                                 <div key={item.id} className="bg-slate-900/40 p-4 border border-slate-800 rounded-2xl flex items-center justify-between gap-4 group hover:border-slate-700 transition-all">
                                     <div className="flex items-center gap-3">
                                         <span className="text-3xl">{item.icon}</span>
@@ -943,11 +1060,65 @@ export default function AdminDashboard() {
             )}
 
             {showRedemptionModal && <Modal title="Redemption Claims" onClose={() => setShowRedemptionModal(false)} icon={<History className="text-red-500" />} wide>
-                <div className="space-y-4 p-4">{redemptions.map(r=>(<div key={r.id} className="bg-slate-900/40 p-6 border border-slate-800 rounded-[32px] flex justify-between items-center"><div><p className="text-xl font-black text-white leading-tight">{r.item_name}</p><p className="text-[10px] font-mono text-slate-500 uppercase mt-1">Warrior: {r.username} • {new Date(r.timestamp).toLocaleDateString()}</p></div><div className="flex items-center gap-6"><div className="text-right"><p className="text-lg font-black text-red-500">-{r.points_spent} pts</p><p className="text-[9px] font-black text-slate-600 uppercase tracking-widest">Debit</p></div>{r.status==='Pending'?(<button onClick={()=>handleApproveRedemption(r.id)} className="bg-red-600 px-6 py-2.5 rounded-2xl font-black text-[10px] text-white hover:bg-red-500 uppercase tracking-widest">Release</button>):(<div className="bg-green-500/10 text-green-500 px-6 py-2.5 rounded-2xl font-black text-[10px] uppercase border border-green-500/20">Cleared</div>)}</div></div>))}</div>
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4">
+                    <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Points are deducted at redemption · Release when the item is handed over</p>
+                    {renderReportButtons('redemptions')}
+                </div>
+                <div className="space-y-4 p-4">{redemptions.length === 0 && <p className="text-center py-10 text-sm font-bold text-slate-500">No redemption claims yet.</p>}{redemptions.map(r=>(<div key={r.id} className="bg-slate-900/40 p-6 border border-slate-800 rounded-[32px] flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4"><div><p className="text-xl font-black text-white leading-tight">{r.item_name}</p><p className="text-[10px] font-mono text-slate-500 uppercase mt-1">Warrior: {r.username} • {formatDateTime(r.timestamp)}</p></div><div className="flex items-center gap-6"><div className="text-right"><p className="text-lg font-black text-red-500">-{r.points_spent} pts</p><p className="text-[9px] font-black text-slate-600 uppercase tracking-widest">Debited</p></div>{r.status==='Pending'?(<button onClick={()=>handleApproveRedemption(r.id)} className="bg-red-600 px-6 py-2.5 rounded-2xl font-black text-[10px] text-white hover:bg-red-500 uppercase tracking-widest">Release</button>):(<div className="bg-green-500/10 text-green-500 px-6 py-2.5 rounded-2xl font-black text-[10px] uppercase border border-green-500/20">Cleared</div>)}</div></div>))}</div>
             </Modal>}
 
             {showTransferRequestsModal && <Modal title="Transfer Protocol" onClose={() => setShowTransferRequestsModal(false)} icon={<ArrowRightLeft className="text-blue-500" />} wide>
-                <div className="space-y-4 p-4">{incomingTransfers.map(req=>(<div key={req.id} className="bg-slate-900/50 p-8 rounded-[40px] border border-slate-700/50 flex justify-between items-center"><div className="flex gap-6 items-center"><div className="p-4 bg-blue-500/10 text-blue-500 rounded-3xl"><User className="w-10 h-10" /></div><div><p className="text-2xl font-black text-white tracking-tighter">{req.username}</p><p className="text-[10px] font-mono text-slate-500 uppercase">From: {req.source_barangay}</p>{req.reason && <p className="text-xs text-slate-400 mt-3 italic border-l-2 border-slate-700 pl-3">"{req.reason}"</p>}</div></div><div className="flex gap-3">{req.status==='Pending'?(<><button onClick={()=>handleTransferDecision(req.id,'Rejected')} className="px-6 py-3 border border-red-500/30 text-red-500 rounded-2xl font-black text-[10px] uppercase tracking-widest">Reject</button><button onClick={()=>handleTransferDecision(req.id,'Approved')} className="px-8 py-3 bg-blue-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-blue-500 shadow-xl shadow-blue-900/20">Accept</button></>):(<div className="px-8 py-3 border border-slate-700 text-slate-500 rounded-2xl font-black text-[10px] uppercase">{req.status}</div>)}</div></div>))}</div>
+                <div className="flex flex-col lg:flex-row gap-3 lg:items-center px-4">
+                    <SearchBox value={transferSearch} onChange={setTransferSearch} placeholder="Search resident, barangay or status..." />
+                    {renderReportButtons('transfers', { search: transferSearch })}
+                </div>
+                <div className="space-y-4 p-4">
+                    {filteredTransfers.length === 0 && <p className="text-center py-10 text-sm font-bold text-slate-500">{incomingTransfers.length === 0 ? 'No transfer requests yet.' : 'No requests match your search.'}</p>}
+                    {filteredTransfers.map(req=>(
+                        <div key={req.id} className="bg-slate-900/50 p-6 sm:p-8 rounded-[32px] sm:rounded-[40px] border border-slate-700/50 flex flex-col md:flex-row md:justify-between md:items-center gap-5">
+                            <div className="flex gap-6 items-center">
+                                <div className="p-4 bg-blue-500/10 text-blue-500 rounded-3xl hidden sm:block"><User className="w-10 h-10" /></div>
+                                <div>
+                                    <p className="text-2xl font-black text-white tracking-tighter">{req.username}</p>
+                                    <p className="text-[10px] font-mono text-slate-500 uppercase">From: {req.source_barangay} → {req.target_barangay}</p>
+                                    {req.reason && <p className="text-xs text-slate-400 mt-3 italic border-l-2 border-slate-700 pl-3">"{req.reason}"</p>}
+                                    <div className="mt-3 space-y-1 text-[10px] font-mono uppercase">
+                                        <p className="text-slate-500 flex items-center gap-1.5"><Calendar className="w-3 h-3" /> Requested: <span className="text-slate-300">{formatDateTime(req.created_at)}</span></p>
+                                        {req.decided_at && (
+                                            <p className="text-slate-500 flex items-center gap-1.5"><History className="w-3 h-3" /> {req.status}: <span className="text-slate-300">{formatDateTime(req.decided_at)}</span>{req.decided_by_username && <span className="text-slate-500"> by {req.decided_by_username}</span>}</p>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex gap-3">{req.status==='Pending'?(<><button onClick={()=>handleTransferDecision(req.id,'Rejected')} className="px-6 py-3 border border-red-500/30 text-red-500 rounded-2xl font-black text-[10px] uppercase tracking-widest">Reject</button><button onClick={()=>handleTransferDecision(req.id,'Approved')} className="px-8 py-3 bg-blue-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-blue-500 shadow-xl shadow-blue-900/20">Accept</button></>):(<div className={`px-8 py-3 border rounded-2xl font-black text-[10px] uppercase ${req.status === 'Approved' ? 'border-green-500/30 text-green-500' : 'border-slate-700 text-slate-500'}`}>{req.status}</div>)}</div>
+                        </div>
+                    ))}
+                </div>
+            </Modal>}
+
+            {showLeaderboardModal && <Modal title="Leaderboard" onClose={() => setShowLeaderboardModal(false)} icon={<Trophy className="text-amber-500" />} wide>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Report ranks residents by points earned in the period</p>
+                    {renderReportButtons('leaderboard')}
+                </div>
+                {leaderboard.length === 0 ? (
+                    <p className="text-center py-10 text-sm font-bold text-slate-500">No residents ranked yet.</p>
+                ) : (
+                    <div className="space-y-3">
+                        {leaderboard.map((u, idx) => (
+                            <div key={u.id} className={`flex items-center justify-between gap-4 p-4 rounded-3xl border ${idx < 3 ? 'bg-amber-500/5 border-amber-500/20' : 'bg-slate-900/40 border-slate-800'}`}>
+                                <div className="flex items-center gap-4 min-w-0">
+                                    <span className={`w-10 h-10 shrink-0 rounded-2xl flex items-center justify-center font-black ${idx === 0 ? 'bg-amber-500 text-white' : idx === 1 ? 'bg-slate-400 text-white' : idx === 2 ? 'bg-orange-400 text-white' : 'bg-slate-800 text-slate-400'}`}>{idx + 1}</span>
+                                    <div className="min-w-0">
+                                        <p className="font-bold text-white truncate">{u.username}</p>
+                                        <p className="text-[10px] font-mono uppercase text-slate-500 truncate">{u.title || 'No title yet'}</p>
+                                    </div>
+                                </div>
+                                <p className="text-xl font-black text-green-500 shrink-0">{(u.points || 0).toLocaleString()} <span className="text-[9px] text-slate-500 uppercase tracking-widest">pts</span></p>
+                            </div>
+                        ))}
+                    </div>
+                )}
             </Modal>}
 
             {showResidentDetailModal && selectedResidentProfile && (
@@ -1098,6 +1269,49 @@ export default function AdminDashboard() {
 }
 
 
+
+function ReportButtons({ endpoint, extraParams = {}, onDownload, downloading }) {
+    return (
+        <div className="flex items-center gap-2 shrink-0">
+            {[['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([period, label]) => {
+                const busy = downloading === `${endpoint}-${period}`;
+                return (
+                    <button
+                        key={period}
+                        type="button"
+                        disabled={!!downloading}
+                        onClick={() => onDownload(endpoint, period, extraParams)}
+                        className="bg-green-600 hover:bg-green-500 disabled:opacity-60 px-4 py-2.5 rounded-2xl font-black text-[10px] text-white uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-green-900/20 transition-all active:scale-95"
+                        title={`Generate ${label.toLowerCase()} Excel report`}
+                    >
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                        {label} Report
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
+function SearchBox({ value, onChange, placeholder }) {
+    return (
+        <div className="relative flex-1 min-w-0 mb-2 lg:mb-0">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+            <input
+                type="text"
+                placeholder={placeholder}
+                className="w-full bg-slate-900 border border-slate-700 rounded-2xl py-2.5 pl-11 pr-10 text-sm text-white focus:ring-2 focus:ring-red-500 outline-none"
+                value={value}
+                onChange={e => onChange(e.target.value)}
+            />
+            {value && (
+                <button type="button" onClick={() => onChange('')} className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-white" aria-label="Clear search">
+                    <X className="w-4 h-4" />
+                </button>
+            )}
+        </div>
+    );
+}
 
 function TopStat({ label, value, icon, color, bg, border }) {
     return (

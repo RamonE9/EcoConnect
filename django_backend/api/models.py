@@ -105,6 +105,8 @@ class TransferRequest(models.Model):
     reason = models.TextField(null=True, blank=True)
     status = models.CharField(max_length=20, default='Pending') # Pending, Approved, Rejected
     created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='transfer_decisions')
 
     def __str__(self):
         return f"Transfer for {self.user.username} to {self.target_barangay} ({self.status})"

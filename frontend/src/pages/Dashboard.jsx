@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, User, MapPin, Calendar, Award, Leaf, Shield, Eye, X, Gift, Info, Menu, Users, ShoppingBag, ArrowRightLeft, Settings, Phone, Mail, Lock, History, Sparkles, Bot, Plus, CheckCircle2, Star, Tag, XCircle } from 'lucide-react';
+import { LogOut, User, MapPin, Calendar, Award, Leaf, Shield, Eye, X, Gift, Info, Menu, Users, ShoppingBag, ArrowRightLeft, Settings, Phone, Mail, Lock, History, Sparkles, Bot, Plus, CheckCircle2, Star, Tag, XCircle, Search } from 'lucide-react';
 import { URBAN_BARANGAYS } from '../data/barangays';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -38,6 +38,7 @@ export default function Dashboard() {
     const [loading, setLoading] = useState(true);
     const [selectedEvent, setSelectedEvent] = useState(null);
     const [redeeming, setRedeeming] = useState(false);
+    const redeemLockRef = useRef(false); // blocks double-clicks before React re-renders
     const [officials, setOfficials] = useState([]);
     const [showOfficialsModal, setShowOfficialsModal] = useState(false);
     const [showRedeemModal, setShowRedeemModal] = useState(false);
@@ -177,7 +178,11 @@ export default function Dashboard() {
 
 
     const handleRedeem = async (item) => {
-        if (!window.confirm(`Redeem ${item.name} for ${item.points_cost || item.points} points?`)) return;
+        if (redeemLockRef.current) return;
+        const cost = item.points_cost ?? item.points;
+        if (user.points < cost) return alert('Insufficient points');
+        if (!window.confirm(`Redeem ${item.name} for ${cost} points?\n\nPoints are deducted immediately. Claim the item at your barangay hall.`)) return;
+        redeemLockRef.current = true;
         setRedeeming(true);
         try {
             const token = localStorage.getItem('token');
@@ -192,9 +197,17 @@ export default function Dashboard() {
             });
             if (res.status === 401) return handleUnauthorized();
             if (res.ok) {
-                alert(`Success! You have redeemed ${item.name}.`);
+                const data = await res.json();
+                // Reflect the deduction right away, before the full refresh lands
+                if (typeof data.remaining_points === 'number') {
+                    const updated = { ...user, points: data.remaining_points };
+                    setUser(updated);
+                    localStorage.setItem('user', JSON.stringify(updated));
+                }
+                setRedemptionHistory(prev => [data, ...prev]);
+                setIncentives(prev => prev.map(i => i.id === item.id ? { ...i, stock: Math.max(0, i.stock - 1) } : i));
+                alert(`Success! ${item.name} redeemed. ${cost} points were deducted from your balance.`);
                 fetchData();
-                setShowRedeemModal(false);
             } else {
                 const data = await res.json();
                 alert(data.message);
@@ -202,6 +215,7 @@ export default function Dashboard() {
         } catch (error) {
             console.error('Error:', error);
         } finally {
+            redeemLockRef.current = false;
             setRedeeming(false);
         }
     };
@@ -867,6 +881,8 @@ function EventDetailModal({ event, onClose, onJoin, isJoined, user }) {
 }
 
 function RedeemModal({ catalog, points, totalPoints, onClose, onRedeem, loading, history=[] }) {
+    const [search, setSearch] = useState('');
+    const filteredCatalog = catalog.filter(item => (item.name || '').toLowerCase().includes(search.toLowerCase()));
     return (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-[1001]">
             <div className="bg-white rounded-3xl sm:rounded-5xl w-full max-w-5xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
@@ -896,13 +912,38 @@ function RedeemModal({ catalog, points, totalPoints, onClose, onRedeem, loading,
                                 <div className="flex items-center gap-1.5 bg-blue-50 px-3 py-1 rounded-xl border border-blue-100 text-blue-600 font-black text-base">{totalPoints || 0} <Leaf className="w-4 h-4" /></div>
                             </div>
                         </div>
+                        {catalog.length > 0 && (
+                            <div className="px-4 sm:px-8 pt-4">
+                                <div className="relative">
+                                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        value={search}
+                                        onChange={e => setSearch(e.target.value)}
+                                        placeholder="Search rewards..."
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl py-3 pl-11 pr-10 text-sm text-slate-800 font-medium outline-none focus:ring-2 focus:ring-green-500 focus:bg-white transition-all"
+                                    />
+                                    {search && (
+                                        <button type="button" onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700" aria-label="Clear search">
+                                            <X className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                         <div className="p-4 sm:p-8 grid grid-cols-1 gap-3 sm:gap-4">
+                            {catalog.length > 0 && filteredCatalog.length === 0 && (
+                                <div className="text-center py-8 text-slate-400">
+                                    <Search className="w-10 h-10 mx-auto mb-2 text-slate-200" />
+                                    <p className="font-bold text-sm">No rewards match "{search}".</p>
+                                </div>
+                            )}
                             {catalog.length === 0 ? (
                                 <div className="text-center py-8 text-slate-400">
                                     <ShoppingBag className="w-10 h-10 mx-auto mb-2 text-slate-200" />
                                     <p className="font-bold text-sm">No rewards available yet. Check back soon!</p>
                                 </div>
-                            ) : catalog.map(item => {
+                            ) : filteredCatalog.map(item => {
                                 const cost = item.points_cost ?? item.points;
                                 const outOfStock = item.stock !== undefined && item.stock <= 0;
                                 return (
@@ -920,7 +961,7 @@ function RedeemModal({ catalog, points, totalPoints, onClose, onRedeem, loading,
                                             </div>
                                         </div>
                                         <button onClick={() => onRedeem(item)} disabled={loading || points < cost || outOfStock} className="w-full sm:w-auto px-6 py-2.5 sm:py-3 bg-slate-900 text-white rounded-2xl font-black text-xs sm:text-sm hover:bg-green-600 disabled:opacity-50 transition-all shadow-lg active:scale-95 text-center">
-                                            {outOfStock ? 'Out of Stock' : 'Redeem'}
+                                            {outOfStock ? 'Out of Stock' : loading ? 'Redeeming...' : points < cost ? 'Not enough points' : 'Redeem'}
                                         </button>
                                     </div>
                                 );
@@ -945,7 +986,7 @@ function RedeemModal({ catalog, points, totalPoints, onClose, onRedeem, loading,
                                         <div className="flex justify-between items-start mb-1">
                                             <h4 className="font-bold text-slate-800 text-xs sm:text-sm">{r.item_name}</h4>
                                             <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-lg ${r.status === 'Claimed' ? 'bg-green-50 text-green-600' : 'bg-amber-50 text-amber-600'}`}>
-                                                {r.status}
+                                                {r.status === 'Claimed' ? 'Claimed' : 'Ready for pickup'}
                                             </span>
                                         </div>
                                         <p className="text-[10px] text-slate-400 font-bold">{new Date(r.timestamp).toLocaleDateString()} • -{r.points_spent} pts</p>
